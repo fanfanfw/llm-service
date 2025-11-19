@@ -14,3 +14,5 @@ dist/
 .DS_Store
 .idea/
 .vscode/
+
+chroma_data/

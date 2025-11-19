@@ -17,14 +17,19 @@ class OllamaClient:
         self._client = httpx.AsyncClient(base_url=settings.ollama_base_url, timeout=30.0)
 
     async def embed(self, texts: Iterable[str]) -> List[List[float]]:
-        payload = {"model": self.settings.embedding_model, "input": list(texts)}
-        resp = await self._client.post("/api/embeddings", json=payload)
-        resp.raise_for_status()
-        data = resp.json()
-        vectors = data.get("embeddings") or data.get("data")
-        if not isinstance(vectors, list):
-            raise RuntimeError("invalid embedding response")
-        return vectors  # type: ignore[return-value]
+        vectors: List[List[float]] = []
+        for text in texts:
+            payload = {"model": self.settings.embedding_model, "prompt": text}
+            resp = await self._client.post("/api/embeddings", json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+            vector = data.get("embedding")
+            if vector is None:
+                vector = data.get("data", [{}])[0].get("embedding")
+            if not isinstance(vector, list):
+                raise RuntimeError(f"invalid embedding response: {data}")
+            vectors.append(vector)
+        return vectors
 
     async def chat(
         self,

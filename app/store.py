@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Iterable, List, Optional, Sequence, Tuple
 
 import chromadb
 from chromadb.api.models.Collection import Collection
@@ -34,7 +34,10 @@ class VectorStore:
         metadatas: Optional[Sequence[dict]] = None,
     ) -> None:
         collection = self.get_collection(tenant)
-        collection.upsert(ids=list(ids), embeddings=list(embeddings), documents=list(documents), metadatas=metadatas)
+        normalized_meta: Optional[List[dict]] = None
+        if metadatas is not None:
+            normalized_meta = [dict(meta) for meta in metadatas]
+        collection.upsert(ids=list(ids), embeddings=list(embeddings), documents=list(documents), metadatas=normalized_meta)
 
     def query(
         self,
@@ -54,3 +57,19 @@ class VectorStore:
             meta.setdefault("id", doc_id)
             merged_meta.append(meta)
         return docs, scores, merged_meta
+
+    def delete(
+        self,
+        tenant: str,
+        *,
+        doc_id: str,
+        kb_id: str | None = None,
+    ) -> int:
+        collection = self.get_collection(tenant)
+        where: dict[str, Any] = {"source_id": doc_id}
+        if kb_id:
+            where["kb_id"] = kb_id
+        existing = collection.get(where=where, include=[])
+        count = len(existing.get("ids", [])) if isinstance(existing, dict) else 0
+        collection.delete(where=where)
+        return count

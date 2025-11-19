@@ -5,16 +5,20 @@ import json
 import logging
 from typing import AsyncIterator, Dict, List
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import ValidationError
 
 from .config import Settings, get_settings
 from .metrics import CHAT_REQUESTS, EMBED_REQUESTS, INGEST_REQUESTS, QUERY_REQUESTS, CHAT_LATENCY, track_latency
 from .ollama_client import OllamaClient
+from .parsers import UnsupportedDocumentError, extract_text_from_upload
 from .rag import RAGPipeline, generate_doc_id
 from .schemas import (
     ChatRequest,
+    DeleteRequest,
+    DeleteResponse,
     Document,
     EmbedRequest,
     EmbedResponse,
@@ -32,6 +36,13 @@ logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(levelname)s %(na
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="LLM/RAG Service", version="0.1.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 def get_pipeline(settings: Settings = Depends(get_settings)) -> RAGPipeline:
@@ -106,8 +117,24 @@ async def ingest(
     for doc in payload.documents:
         docs.append(_to_ingest_tuple(doc))
 
-    inserted = await pipeline.ingest(payload.tenant, docs)
+    try:
+        inserted = await pipeline.ingest(payload.tenant, docs)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return IngestResponse(inserted=inserted)
+
+
+@app.delete("/documents", response_model=DeleteResponse)
+async def delete_document(
+    payload: DeleteRequest,
+    pipeline: RAGPipeline = Depends(get_pipeline),
+    _: None = Depends(verify_auth),
+):
+    _validate_tenant(payload.tenant)
+    deleted = pipeline.delete(payload.tenant, doc_id=payload.doc_id, kb_id=payload.kb_id)
+    if deleted == 0:
+        raise HTTPException(status_code=404, detail="document not found")
+    return DeleteResponse(deleted=deleted)
 
 
 def _to_ingest_tuple(doc: Document) -> tuple[str, str, dict]:
@@ -115,6 +142,8 @@ def _to_ingest_tuple(doc: Document) -> tuple[str, str, dict]:
     meta = dict(doc.metadata)
     if doc.title:
         meta["title"] = doc.title
+    if not doc.text.strip():
+        raise HTTPException(status_code=400, detail="Document text cannot be empty")
     return doc_id, doc.text, meta
 
 
@@ -198,3 +227,47 @@ async def shutdown_event():
     pipeline: RAGPipeline | None = getattr(app.state, "pipeline", None)
     if pipeline and hasattr(pipeline, "ollama"):
         await pipeline.ollama.close()
+@app.post("/ingest/upload", response_model=IngestResponse)
+async def ingest_upload(
+    tenant: str = Form(...),
+    kb_id: str | None = Form(None),
+    title: str | None = Form(None),
+    source_type: str | None = Form("file"),
+    doc_id: str | None = Form(None),
+    file: UploadFile = File(...),
+    pipeline: RAGPipeline = Depends(get_pipeline),
+    _: None = Depends(verify_auth),
+):
+    _validate_tenant(tenant)
+    data = await file.read()
+    try:
+        text = extract_text_from_upload(
+            filename=file.filename,
+            content_type=file.content_type,
+            data=data,
+        )
+    except UnsupportedDocumentError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    text = text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Parsed document text is empty")
+    metadata = {
+        "kb_id": kb_id,
+        "source_type": source_type or "file",
+        "title": title or file.filename or doc_id,
+    }
+    metadata = {k: v for k, v in metadata.items() if v is not None}
+    try:
+        inserted = await pipeline.ingest(
+            tenant,
+            [
+                (
+                    doc_id or (file.filename or generate_doc_id(title)),
+                    text,
+                    metadata,
+                )
+            ],
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return IngestResponse(inserted=inserted)

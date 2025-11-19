@@ -37,6 +37,16 @@ class IngestResponse(BaseModel):
     inserted: int
 
 
+class DeleteRequest(BaseModel):
+    tenant: str = Field(..., min_length=1)
+    doc_id: str = Field(..., min_length=1)
+    kb_id: Optional[str] = None
+
+
+class DeleteResponse(BaseModel):
+    deleted: int
+
+
 class QueryRequest(BaseModel):
     tenant: str = Field(..., min_length=1)
     query: str = Field(..., min_length=1)

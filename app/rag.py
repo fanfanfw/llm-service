@@ -40,7 +40,6 @@ class RAGPipeline:
 
     async def ingest(self, tenant: str, documents: Sequence[Tuple[str, str, dict]]) -> int:
         ids: List[str] = []
-        embeds: List[List[float]] = []
         docs: List[str] = []
         metas: List[dict] = []
 
@@ -55,10 +54,22 @@ class RAGPipeline:
                 metas.append(chunk_meta)
 
         if not docs:
-            return 0
-        embeds = await self.embed_texts(docs)
-        self.store.upsert(tenant, ids, embeds, docs, metas)
-        return len(ids)
+            raise ValueError("Tidak ada konten yang dapat diindeks setelah parsing dokumen.")
+
+        embeddings = await self.embed_texts(docs)
+        filtered: List[tuple[str, List[float], dict, str]] = []
+        for chunk_id, doc, emb, meta in zip(ids, docs, embeddings, metas):
+            if isinstance(emb, (list, tuple)) and len(emb) > 0:
+                filtered.append((chunk_id, list(emb), doc, meta))
+            else:
+                logger.warning("Embedding kosong diabaikan", extra={"chunk_id": chunk_id, "tenant": tenant})
+
+        if not filtered:
+            raise ValueError("Embedding service mengembalikan vektor kosong untuk seluruh dokumen.")
+
+        f_ids, f_embeds, f_docs, f_metas = zip(*filtered)
+        self.store.upsert(tenant, f_ids, f_embeds, f_docs, f_metas)
+        return len(f_ids)
 
     async def retrieve(self, tenant: str, query: str, top_k: int) -> Tuple[List[str], List[float], List[dict]]:
         embeddings = await self.embed_texts([query])
@@ -113,6 +124,9 @@ class RAGPipeline:
                 yield chunk
 
         return generator(), docs, scores, metas
+
+    def delete(self, tenant: str, *, doc_id: str, kb_id: str | None = None) -> int:
+        return self.store.delete(tenant, doc_id=doc_id, kb_id=kb_id)
 
 
 def generate_doc_id(title: str | None = None) -> str:
