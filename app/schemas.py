@@ -51,6 +51,7 @@ class QueryRequest(BaseModel):
     tenant: str = Field(..., min_length=1)
     query: str = Field(..., min_length=1)
     top_k: Optional[int] = None
+    kb_ids: Optional[List[str]] = None
 
 
 class RetrievedChunk(BaseModel):
@@ -76,6 +77,7 @@ class ChatRequest(BaseModel):
     top_k: Optional[int] = None
     temperature: Optional[float] = None
     max_tokens: Optional[int] = None
+    kb_ids: Optional[List[str]] = None
     stream: bool = True
 
 

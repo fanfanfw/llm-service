@@ -44,9 +44,19 @@ class VectorStore:
         tenant: str,
         query_embedding: Sequence[float],
         top_k: int,
+        kb_ids: Sequence[str] | None = None,
     ) -> Tuple[List[str], List[float], List[dict]]:
         collection = self.get_collection(tenant)
-        result = collection.query(query_embeddings=[list(query_embedding)], n_results=top_k)
+        where = None
+        if kb_ids:
+            normalized = [kb_id for kb_id in kb_ids if kb_id]
+            if normalized:
+                unique = list(dict.fromkeys(normalized))
+                if len(unique) == 1:
+                    where = {"kb_id": unique[0]}
+                else:
+                    where = {"kb_id": {"$in": unique}}
+        result = collection.query(query_embeddings=[list(query_embedding)], n_results=top_k, where=where)
         docs = result.get("documents", [[]])[0]
         scores = result.get("distances", [[]])[0]
         metadatas = result.get("metadatas", [[]])[0]

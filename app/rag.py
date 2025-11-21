@@ -71,9 +71,15 @@ class RAGPipeline:
         self.store.upsert(tenant, f_ids, f_embeds, f_docs, f_metas)
         return len(f_ids)
 
-    async def retrieve(self, tenant: str, query: str, top_k: int) -> Tuple[List[str], List[float], List[dict]]:
+    async def retrieve(
+        self,
+        tenant: str,
+        query: str,
+        top_k: int,
+        kb_ids: Sequence[str] | None = None,
+    ) -> Tuple[List[str], List[float], List[dict]]:
         embeddings = await self.embed_texts([query])
-        docs, scores, metas = self.store.query(tenant, embeddings[0], top_k)
+        docs, scores, metas = self.store.query(tenant, embeddings[0], top_k, kb_ids=kb_ids)
         return docs, scores, metas
 
     def build_context(self, docs: Sequence[str], metas: Sequence[dict]) -> str:
@@ -99,10 +105,11 @@ class RAGPipeline:
         top_k: int,
         temperature: float,
         max_tokens: int,
+        kb_ids: Sequence[str] | None = None,
     ):
         user_messages = [m["content"] for m in messages if m.get("role") == "user"]
         query_text = user_messages[-1] if user_messages else ""
-        docs, scores, metas = await self.retrieve(tenant, query_text, top_k)
+        docs, scores, metas = await self.retrieve(tenant, query_text, top_k, kb_ids=kb_ids)
         context = self.build_context(docs, metas)
 
         system_prompt = (

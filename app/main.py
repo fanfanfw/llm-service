@@ -157,7 +157,7 @@ async def query(
     _validate_tenant(payload.tenant)
     top_k = payload.top_k or settings.default_top_k
     QUERY_REQUESTS.labels(payload.tenant).inc()
-    docs, scores, metas = await pipeline.retrieve(payload.tenant, payload.query, top_k)
+    docs, scores, metas = await pipeline.retrieve(payload.tenant, payload.query, top_k, kb_ids=payload.kb_ids)
 
     matches = []
     for doc, score, meta in zip(docs, scores, metas):
@@ -194,6 +194,7 @@ async def chat_stream(
         top_k=top_k,
         temperature=temperature,
         max_tokens=max_tokens,
+        kb_ids=payload.kb_ids,
     )
 
     async def event_stream() -> AsyncIterator[bytes]:
