@@ -14,12 +14,12 @@ class Settings(BaseSettings):
     embedding_model: str = "qwen3-embedding:4b"
     chroma_path: str = "./chroma_data"
     collection_prefix: str = "tenant"
-    default_top_k: int = 5
+    default_top_k: int = 3  # OPTIMIZED: Reduced from 5 for faster retrieval
     max_chunk_chars: int = 800
     overlap_chars: int = 120
-    max_context_chars: int = 8000
-    default_temperature: float = 0.7
-    default_max_tokens: int = 512
+    max_context_chars: int = 4000  # OPTIMIZED: Reduced from 8000 for voice (faster processing)
+    default_temperature: float = 0.5
+    default_max_tokens: int = 200  # OPTIMIZED: Reduced from 256 for concise voice responses
     metrics_endpoint_enabled: bool = True
     auth_token: Optional[str] = None
     log_level: str = "INFO"

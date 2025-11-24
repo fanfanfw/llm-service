@@ -2,14 +2,17 @@ from __future__ import annotations
 
 import logging
 import math
+import time
 import uuid
 from typing import List, Sequence, Tuple
+
+import structlog
 
 from .config import Settings
 from .ollama_client import OllamaClient
 from .store import VectorStore
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 def _chunk_text(text: str, max_chars: int, overlap: int) -> List[str]:
@@ -78,8 +81,19 @@ class RAGPipeline:
         top_k: int,
         kb_ids: Sequence[str] | None = None,
     ) -> Tuple[List[str], List[float], List[dict]]:
+        retrieval_start = time.perf_counter()
         embeddings = await self.embed_texts([query])
         docs, scores, metas = self.store.query(tenant, embeddings[0], top_k, kb_ids=kb_ids)
+        retrieval_latency = time.perf_counter() - retrieval_start
+        
+        logger.info(
+            "rag.retrieve.completed",
+            tenant=tenant,
+            top_k=top_k,
+            results_count=len(docs),
+            latency_ms=round(retrieval_latency * 1000, 2),
+            query_preview=query[:50],
+        )
         return docs, scores, metas
 
     def build_context(self, docs: Sequence[str], metas: Sequence[dict]) -> str:
@@ -107,10 +121,20 @@ class RAGPipeline:
         max_tokens: int,
         kb_ids: Sequence[str] | None = None,
     ):
+        chat_start = time.perf_counter()
         user_messages = [m["content"] for m in messages if m.get("role") == "user"]
         query_text = user_messages[-1] if user_messages else ""
+        
         docs, scores, metas = await self.retrieve(tenant, query_text, top_k, kb_ids=kb_ids)
         context = self.build_context(docs, metas)
+        
+        logger.info(
+            "rag.chat.context_built",
+            tenant=tenant,
+            context_len=len(context),
+            docs_count=len(docs),
+            max_tokens=max_tokens,
+        )
 
         system_prompt = (
             "You are a helpful assistant. Use the provided context to answer the user. "
@@ -122,13 +146,35 @@ class RAGPipeline:
         final_messages.extend(augmented)
 
         async def generator():
+            token_count = 0
+            llm_start = time.perf_counter()
+            first_token_time = None
+            
             async for chunk in self.ollama.chat(
                 final_messages,
                 stream=True,
                 temperature=temperature,
                 max_tokens=max_tokens,
             ):
+                if first_token_time is None:
+                    first_token_time = time.perf_counter()
+                    ttft = first_token_time - llm_start
+                    logger.info(
+                        "rag.chat.first_token",
+                        tenant=tenant,
+                        ttft_ms=round(ttft * 1000, 2),
+                    )
+                token_count += 1
                 yield chunk
+            
+            total_latency = time.perf_counter() - llm_start
+            logger.info(
+                "rag.chat.completed",
+                tenant=tenant,
+                tokens_generated=token_count,
+                total_latency_ms=round(total_latency * 1000, 2),
+                tokens_per_sec=round(token_count / total_latency, 2) if total_latency > 0 else 0,
+            )
 
         return generator(), docs, scores, metas
 
