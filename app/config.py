@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     metrics_endpoint_enabled: bool = True
     auth_token: Optional[str] = None
     log_level: str = "INFO"
+    warmup_on_start: bool = True
+    warmup_prompt: str = "warmup"
+    keep_alive: str | int | None = -1
 
 
 @lru_cache

@@ -188,14 +188,21 @@ async def chat_stream(
         messages = [{"role": m.role, "content": m.content} for m in payload.messages]
     messages.insert(0, system)
 
-    stream_gen, docs, scores, metas = await pipeline.chat(
-        payload.tenant,
-        messages,
-        top_k=top_k,
-        temperature=temperature,
-        max_tokens=max_tokens,
-        kb_ids=payload.kb_ids,
-    )
+    try:
+        stream_gen, docs, scores, metas = await pipeline.chat(
+            payload.tenant,
+            messages,
+            top_k=top_k,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            kb_ids=payload.kb_ids,
+        )
+    except httpx.HTTPStatusError as exc:
+        detail = exc.response.text if exc.response is not None else str(exc)
+        raise HTTPException(status_code=502, detail=f"Ollama error: {detail}") from exc
+    except Exception as exc:
+        logger.exception("chat pipeline failed")
+        raise
 
     async def event_stream() -> AsyncIterator[bytes]:
         with track_latency(CHAT_LATENCY):
@@ -221,6 +228,30 @@ def _encode_event(data: dict) -> bytes:
 @app.exception_handler(ValidationError)
 async def validation_exception_handler(_: Request, exc: ValidationError):
     return JSONResponse(status_code=422, content=ErrorResponse(detail=str(exc)).model_dump())
+
+
+@app.on_event("startup")
+async def warmup_models() -> None:
+    settings = get_settings()
+    if not settings.warmup_on_start:
+        return
+    pipeline = get_pipeline(settings)
+
+    try:
+        await pipeline.embed_texts([settings.warmup_prompt])
+    except Exception as exc:  # pragma: no cover - defensive warmup
+        logger.warning("Embedding warmup failed: %s", exc)
+
+    try:
+        messages = [
+            {"role": "system", "content": "You are a helpful assistant."},
+            {"role": "user", "content": settings.warmup_prompt},
+        ]
+        # Fire a minimal non-streaming chat to load the LLM model
+        async for _ in pipeline.ollama.chat(messages, stream=False, temperature=0.0, max_tokens=8):
+            break
+    except Exception as exc:  # pragma: no cover - defensive warmup
+        logger.warning("LLM warmup failed: %s", exc)
 
 
 @app.on_event("shutdown")

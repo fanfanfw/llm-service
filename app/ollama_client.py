@@ -20,6 +20,8 @@ class OllamaClient:
         vectors: List[List[float]] = []
         for text in texts:
             payload = {"model": self.settings.embedding_model, "prompt": text}
+            if self.settings.keep_alive is not None:
+                payload["keep_alive"] = self.settings.keep_alive
             resp = await self._client.post("/api/embeddings", json=payload)
             resp.raise_for_status()
             data = resp.json()
@@ -48,6 +50,8 @@ class OllamaClient:
             payload["temperature"] = temperature
         if max_tokens is not None:
             payload["num_predict"] = max_tokens
+        if self.settings.keep_alive is not None:
+            payload["keep_alive"] = self.settings.keep_alive
 
         if stream:
             async with self._client.stream("POST", "/api/chat", json=payload) as resp:
