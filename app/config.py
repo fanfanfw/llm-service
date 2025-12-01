@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_prefix="LLM_SERVICE_", extra="ignore")
 
     ollama_base_url: str = "http://localhost:11434"
-    llm_model: str = "qwen3:4b"
+    llm_model: str = "qwen3:1.7b"
     embedding_model: str = "qwen3-embedding:4b"
     chroma_path: str = "./chroma_data"
     collection_prefix: str = "tenant"

@@ -138,7 +138,8 @@ class RAGPipeline:
 
         system_prompt = (
             "You are a helpful assistant. Use the provided context to answer the user. "
-            "If the answer is not in the context, say you do not know. Keep answers concise."
+            "If the answer is not in the context, say you do not know. Keep answers concise. "
+            "Respond directly without thinking or internal monologue. /no_think"
         )
         context_block = f"Context:\n{context}" if context else "Context: (none)"
         augmented = messages + [{"role": "system", "content": context_block}]
